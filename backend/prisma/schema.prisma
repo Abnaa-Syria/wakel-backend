@@ -1,0 +1,911 @@
+// ============================
+// Wakel Platform - Prisma Schema
+// Database: MySQL
+// ============================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================
+// ENUMS
+// ============================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  MODERATOR
+  SUPPORT_AGENT
+  LAWYER
+  CLIENT
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  BANNED
+  PENDING_VERIFICATION
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum OnboardingStatus {
+  DRAFT
+  INCOMPLETE
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum DocumentType {
+  BAR_ASSOCIATION_CARD
+  NATIONAL_ID_FRONT
+  NATIONAL_ID_BACK
+  PASSPORT
+  LICENSE
+  OTHER
+}
+
+enum MediaType {
+  PROFILE_IMAGE
+  OFFICE_IMAGE
+  INTRO_VIDEO
+  GALLERY
+}
+
+enum RequestType {
+  CONSULTATION
+  ATTENDANCE
+  DEPUTIZATION
+}
+
+enum ConsultationChannel {
+  ONLINE
+  PHONE
+  IN_PERSON
+}
+
+enum RequestStatus {
+  DRAFT
+  PUBLISHED
+  OPEN
+  UNDER_REVIEW
+  ASSIGNED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  REJECTED
+  EXPIRED
+}
+
+enum ApplicationStatus {
+  SUBMITTED
+  SHORTLISTED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum ReviewModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  HIDDEN
+}
+
+enum NotificationType {
+  REQUEST_CREATED
+  PROPOSAL_SUBMITTED
+  PROPOSAL_ACCEPTED
+  PROPOSAL_REJECTED
+  NEW_MESSAGE
+  PROFILE_APPROVED
+  PROFILE_REJECTED
+  SUBSCRIPTION_EXPIRING
+  NEW_REVIEW
+  ADMIN_BROADCAST
+  SYSTEM
+}
+
+enum PlanCycle {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  PENDING
+  GRACE_PERIOD
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+// ============================
+// USER & AUTH
+// ============================
+
+model User {
+  id            String     @id @default(uuid())
+  email         String     @unique
+  phone         String?    @unique
+  passwordHash  String
+  role          UserRole   @default(CLIENT)
+  status        UserStatus @default(PENDING_VERIFICATION)
+  emailVerified Boolean    @default(false)
+  phoneVerified Boolean    @default(false)
+  lastLoginAt   DateTime?
+  refreshToken  String?    @db.Text
+  countryId     String?
+  languageId    String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  deletedAt     DateTime?
+
+  country  Country?  @relation(fields: [countryId], references: [id])
+  language Language? @relation(fields: [languageId], references: [id])
+
+  clientProfile            ClientProfile?
+  lawyerProfile            LawyerProfile?
+  otpCodes                 OtpCode[]
+  sentMessages             Message[]                  @relation("MessageSender")
+  notifications            Notification[]
+  adminActionLogs          AdminActionLog[]            @relation("AdminActor")
+  conversationParticipants ConversationParticipant[]
+
+  @@index([email])
+  @@index([phone])
+  @@index([role])
+  @@index([status])
+  @@map("users")
+}
+
+model OtpCode {
+  id        String   @id @default(uuid())
+  userId    String
+  code      String
+  purpose   String   @default("VERIFICATION") // VERIFICATION, PASSWORD_RESET
+  expiresAt DateTime
+  verified  Boolean  @default(false)
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([code])
+  @@map("otp_codes")
+}
+
+// ============================
+// CLIENT PROFILE
+// ============================
+
+model ClientProfile {
+  id            String  @id @default(uuid())
+  userId        String  @unique
+  firstName     String?
+  lastName      String?
+  displayName   String?
+  avatarUrl     String?
+  governorateId String?
+  areaId        String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  governorate Governorate? @relation(fields: [governorateId], references: [id])
+  area        Area?        @relation(fields: [areaId], references: [id])
+
+  legalRequests LegalRequest[]
+  reviews       Review[]
+
+  @@map("client_profiles")
+}
+
+// ============================
+// LAWYER PROFILE
+// ============================
+
+model LawyerProfile {
+  id                    String  @id @default(uuid())
+  userId                String  @unique
+  firstName             String?
+  lastName              String?
+  displayName           String?
+  professionalTitle     String?
+  bio                   String? @db.Text
+  profileSlug           String? @unique
+  profileImageUrl       String?
+  gender                Gender?
+  dateOfBirth           DateTime?
+  nationality           String?
+  alternativePhone      String?
+  barRegistrationNumber String?
+  registrationGrade     String?
+  officeAddress         String?
+  officeTitle           String?
+  graduationYear        Int?
+  yearsOfExperience     Int?     @default(0)
+  consultationPriceFrom Decimal? @db.Decimal(10, 2)
+  consultationPriceTo   Decimal? @db.Decimal(10, 2)
+  cvUrl                 String?
+  websiteUrl            String?
+  linkedinUrl           String?
+  twitterUrl            String?
+  facebookUrl           String?
+
+  onboardingStatus    OnboardingStatus   @default(DRAFT)
+  verificationStatus  VerificationStatus @default(UNVERIFIED)
+  profileCompleteness Int                @default(0)
+  isPubliclyVisible   Boolean            @default(false)
+  rejectionNotes      String?            @db.Text
+  approvedAt          DateTime?
+  rejectedAt          DateTime?
+
+  governorateId String?
+  areaId        String?
+  countryId     String?
+
+  // Visibility settings
+  showPhone       Boolean @default(true)
+  showEmail       Boolean @default(true)
+  showAddress     Boolean @default(true)
+  showSocialLinks Boolean @default(true)
+  showAge         Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  governorate Governorate? @relation(fields: [governorateId], references: [id])
+  area        Area?        @relation(fields: [areaId], references: [id])
+  country     Country?     @relation(fields: [countryId], references: [id])
+
+  specializations     LawyerSpecialization[]
+  documents           LawyerDocument[]
+  education           LawyerEducation[]
+  experiences         LawyerExperience[]
+  certificates        LawyerCertificate[]
+  media               LawyerMedia[]
+  requestApplications RequestApplication[]
+  reviews             Review[]
+  ratingSummary       RatingSummary?
+  subscriptions       Subscription[]
+
+  @@index([profileSlug])
+  @@index([onboardingStatus])
+  @@index([verificationStatus])
+  @@index([isPubliclyVisible])
+  @@index([governorateId])
+  @@index([areaId])
+  @@index([yearsOfExperience])
+  @@map("lawyer_profiles")
+}
+
+model LawyerSpecialization {
+  id               String @id @default(uuid())
+  lawyerProfileId  String
+  specializationId String
+
+  createdAt DateTime @default(now())
+
+  lawyerProfile  LawyerProfile  @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+  specialization Specialization @relation(fields: [specializationId], references: [id], onDelete: Cascade)
+
+  @@unique([lawyerProfileId, specializationId])
+  @@map("lawyer_specializations")
+}
+
+model LawyerDocument {
+  id              String       @id @default(uuid())
+  lawyerProfileId String
+  documentType    DocumentType
+  fileUrl         String
+  fileName        String?
+  fileSize        Int?
+  mimeType        String?
+  notes           String?      @db.Text
+  isVerified      Boolean      @default(false)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  lawyerProfile LawyerProfile @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([lawyerProfileId])
+  @@map("lawyer_documents")
+}
+
+model LawyerEducation {
+  id              String  @id @default(uuid())
+  lawyerProfileId String
+  universityName  String
+  degree          String
+  fieldOfStudy    String?
+  startYear       Int?
+  endYear         Int?
+  description     String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lawyerProfile LawyerProfile @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([lawyerProfileId])
+  @@map("lawyer_education")
+}
+
+model LawyerExperience {
+  id              String  @id @default(uuid())
+  lawyerProfileId String
+  title           String
+  organization    String?
+  description     String? @db.Text
+  startYear       Int?
+  endYear         Int?
+  isCurrent       Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lawyerProfile LawyerProfile @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([lawyerProfileId])
+  @@map("lawyer_experiences")
+}
+
+model LawyerCertificate {
+  id              String    @id @default(uuid())
+  lawyerProfileId String
+  title           String
+  issuingBody     String?
+  issueDate       DateTime?
+  expiryDate      DateTime?
+  certificateUrl  String?
+  description     String?   @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lawyerProfile LawyerProfile @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([lawyerProfileId])
+  @@map("lawyer_certificates")
+}
+
+model LawyerMedia {
+  id              String    @id @default(uuid())
+  lawyerProfileId String
+  mediaType       MediaType
+  url             String
+  title           String?
+  description     String?
+  sortOrder       Int       @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lawyerProfile LawyerProfile @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([lawyerProfileId])
+  @@map("lawyer_media")
+}
+
+// ============================
+// TAXONOMY
+// ============================
+
+model Country {
+  id        String  @id @default(uuid())
+  nameEn    String
+  nameAr    String
+  code      String  @unique
+  phoneCode String?
+  flagUrl   String?
+  isActive  Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users          User[]
+  governorates   Governorate[]
+  lawyerProfiles LawyerProfile[]
+
+  @@map("countries")
+}
+
+model Language {
+  id        String  @id @default(uuid())
+  nameEn    String
+  nameAr    String
+  code      String  @unique
+  isActive  Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users User[]
+
+  @@map("languages")
+}
+
+model Governorate {
+  id        String  @id @default(uuid())
+  nameEn    String
+  nameAr    String
+  countryId String
+  isActive  Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  country        Country         @relation(fields: [countryId], references: [id], onDelete: Cascade)
+  areas          Area[]
+  clientProfiles ClientProfile[]
+  lawyerProfiles LawyerProfile[]
+  legalRequests  LegalRequest[]
+
+  @@index([countryId])
+  @@map("governorates")
+}
+
+model Area {
+  id            String  @id @default(uuid())
+  nameEn        String
+  nameAr        String
+  governorateId String
+  isActive      Boolean @default(true)
+  sortOrder     Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  governorate    Governorate     @relation(fields: [governorateId], references: [id], onDelete: Cascade)
+  clientProfiles ClientProfile[]
+  lawyerProfiles LawyerProfile[]
+  legalRequests  LegalRequest[]
+
+  @@index([governorateId])
+  @@map("areas")
+}
+
+model Specialization {
+  id          String  @id @default(uuid())
+  nameEn      String
+  nameAr      String
+  slug        String  @unique
+  description String? @db.Text
+  iconUrl     String?
+  isActive    Boolean @default(true)
+  sortOrder   Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lawyerSpecializations LawyerSpecialization[]
+  legalRequests         LegalRequest[]
+
+  @@map("specializations")
+}
+
+// ============================
+// LEGAL REQUESTS
+// ============================
+
+model LegalRequest {
+  id                  String               @id @default(uuid())
+  clientProfileId     String
+  requestType         RequestType
+  title               String
+  description         String?              @db.Text
+  status              RequestStatus        @default(DRAFT)
+  specializationId    String?
+  governorateId       String?
+  areaId              String?
+  exactLocation       String?
+  courtName           String?
+  authorityName       String?
+  consultationChannel ConsultationChannel?
+  preferredDate       DateTime?
+  preferredTime       String?
+  budgetMin           Decimal?             @db.Decimal(10, 2)
+  budgetMax           Decimal?             @db.Decimal(10, 2)
+  publishedAt         DateTime?
+  assignedAt          DateTime?
+  completedAt         DateTime?
+  cancelledAt         DateTime?
+  expiresAt           DateTime?
+  currentStep         Int                  @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  clientProfile  ClientProfile   @relation(fields: [clientProfileId], references: [id], onDelete: Cascade)
+  specialization Specialization? @relation(fields: [specializationId], references: [id])
+  governorate    Governorate?    @relation(fields: [governorateId], references: [id])
+  area           Area?           @relation(fields: [areaId], references: [id])
+
+  attachments   RequestAttachment[]
+  applications  RequestApplication[]
+  conversations Conversation[]
+  reviews       Review[]
+
+  @@index([clientProfileId])
+  @@index([status])
+  @@index([requestType])
+  @@index([specializationId])
+  @@index([governorateId])
+  @@index([areaId])
+  @@map("legal_requests")
+}
+
+model RequestAttachment {
+  id             String @id @default(uuid())
+  legalRequestId String
+  fileUrl        String
+  fileName       String?
+  fileSize       Int?
+  mimeType       String?
+
+  createdAt DateTime @default(now())
+
+  legalRequest LegalRequest @relation(fields: [legalRequestId], references: [id], onDelete: Cascade)
+
+  @@index([legalRequestId])
+  @@map("request_attachments")
+}
+
+model RequestApplication {
+  id                    String            @id @default(uuid())
+  legalRequestId        String
+  lawyerProfileId       String
+  status                ApplicationStatus @default(SUBMITTED)
+  proposedPrice         Decimal?          @db.Decimal(10, 2)
+  proposalMessage       String?           @db.Text
+  estimatedAvailability String?
+  notes                 String?           @db.Text
+  isHidden              Boolean           @default(false)
+  submittedAt           DateTime          @default(now())
+  respondedAt           DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  legalRequest  LegalRequest  @relation(fields: [legalRequestId], references: [id], onDelete: Cascade)
+  lawyerProfile LawyerProfile @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([legalRequestId, lawyerProfileId])
+  @@index([legalRequestId])
+  @@index([lawyerProfileId])
+  @@index([status])
+  @@map("request_applications")
+}
+
+// ============================
+// MESSAGING
+// ============================
+
+model Conversation {
+  id             String    @id @default(uuid())
+  legalRequestId String?
+  subject        String?
+  lastMessageAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  legalRequest LegalRequest?          @relation(fields: [legalRequestId], references: [id])
+  participants ConversationParticipant[]
+  messages     Message[]
+
+  @@index([legalRequestId])
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  id             String    @id @default(uuid())
+  conversationId String
+  userId         String
+  lastReadAt     DateTime?
+
+  createdAt DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_participants")
+}
+
+model Message {
+  id             String  @id @default(uuid())
+  conversationId String
+  senderId       String
+  content        String  @db.Text
+  isRead         Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  conversation Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User               @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  attachments  MessageAttachment[]
+
+  @@index([conversationId])
+  @@index([senderId])
+  @@map("messages")
+}
+
+model MessageAttachment {
+  id        String  @id @default(uuid())
+  messageId String
+  fileUrl   String
+  fileName  String?
+  fileSize  Int?
+  mimeType  String?
+
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@map("message_attachments")
+}
+
+// ============================
+// REVIEWS & RATINGS
+// ============================
+
+model Review {
+  id               String                 @id @default(uuid())
+  lawyerProfileId  String
+  clientProfileId  String
+  legalRequestId   String?
+  score            Int
+  title            String?
+  comment          String?                @db.Text
+  moderationStatus ReviewModerationStatus @default(PENDING)
+  moderationNote   String?                @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lawyerProfile LawyerProfile @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+  clientProfile ClientProfile @relation(fields: [clientProfileId], references: [id], onDelete: Cascade)
+  legalRequest  LegalRequest? @relation(fields: [legalRequestId], references: [id])
+
+  @@unique([clientProfileId, legalRequestId])
+  @@index([lawyerProfileId])
+  @@index([moderationStatus])
+  @@map("reviews")
+}
+
+model RatingSummary {
+  id              String @id @default(uuid())
+  lawyerProfileId String @unique
+  averageScore    Decimal @db.Decimal(3, 2)
+  totalReviews    Int     @default(0)
+  fiveStarCount   Int     @default(0)
+  fourStarCount   Int     @default(0)
+  threeStarCount  Int     @default(0)
+  twoStarCount    Int     @default(0)
+  oneStarCount    Int     @default(0)
+
+  updatedAt DateTime @updatedAt
+
+  lawyerProfile LawyerProfile @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+
+  @@map("rating_summaries")
+}
+
+// ============================
+// NOTIFICATIONS
+// ============================
+
+model Notification {
+  id     String           @id @default(uuid())
+  userId String
+  type   NotificationType
+  title  String
+  body   String?          @db.Text
+  data   Json?
+  isRead Boolean          @default(false)
+  readAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@map("notifications")
+}
+
+// ============================
+// PLANS & SUBSCRIPTIONS
+// ============================
+
+model Plan {
+  id            String   @id @default(uuid())
+  nameEn        String
+  nameAr        String
+  descriptionEn String?  @db.Text
+  descriptionAr String?  @db.Text
+  cycle         PlanCycle
+  price         Decimal  @db.Decimal(10, 2)
+  currency      String   @default("SAR")
+  isActive      Boolean  @default(true)
+  sortOrder     Int      @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  features      PlanFeature[]
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+model PlanFeature {
+  id         String  @id @default(uuid())
+  planId     String
+  featureEn  String
+  featureAr  String
+  isIncluded Boolean @default(true)
+  sortOrder  Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([planId])
+  @@map("plan_features")
+}
+
+model Subscription {
+  id              String             @id @default(uuid())
+  lawyerProfileId String
+  planId          String
+  status          SubscriptionStatus @default(PENDING)
+  startDate       DateTime?
+  endDate         DateTime?
+  cancelledAt     DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lawyerProfile LawyerProfile       @relation(fields: [lawyerProfileId], references: [id], onDelete: Cascade)
+  plan          Plan                 @relation(fields: [planId], references: [id])
+  payments      Payment[]
+  history       SubscriptionHistory[]
+
+  @@index([lawyerProfileId])
+  @@index([status])
+  @@map("subscriptions")
+}
+
+model SubscriptionHistory {
+  id             String @id @default(uuid())
+  subscriptionId String
+  action         String
+  details        Json?
+
+  createdAt DateTime @default(now())
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId])
+  @@map("subscription_history")
+}
+
+model Payment {
+  id             String        @id @default(uuid())
+  subscriptionId String
+  amount         Decimal       @db.Decimal(10, 2)
+  currency       String        @default("SAR")
+  status         PaymentStatus @default(PENDING)
+  paymentMethod  String?
+  transactionId  String?
+  paidAt         DateTime?
+  metadata       Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId])
+  @@index([status])
+  @@map("payments")
+}
+
+// ============================
+// FAQ
+// ============================
+
+model FAQ {
+  id         String  @id @default(uuid())
+  questionEn String  @db.Text
+  questionAr String  @db.Text
+  answerEn   String  @db.Text
+  answerAr   String  @db.Text
+  category   String?
+  isActive   Boolean @default(true)
+  sortOrder  Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("faqs")
+}
+
+// ============================
+// ADMIN ACTION LOG
+// ============================
+
+model AdminActionLog {
+  id        String  @id @default(uuid())
+  adminId   String
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ipAddress String?
+  userAgent String? @db.Text
+
+  createdAt DateTime @default(now())
+
+  admin User @relation("AdminActor", fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@index([entity])
+  @@index([createdAt])
+  @@map("admin_action_logs")
+}
+
+// ============================
+// SYSTEM SETTINGS
+// ============================
+
+model SystemSetting {
+  id          String  @id @default(uuid())
+  key         String  @unique
+  value       String  @db.Text
+  group       String?
+  description String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
